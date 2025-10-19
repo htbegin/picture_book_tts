@@ -14,7 +14,7 @@ def get_text_from_image(api_key: str, image_path: str, mode: str):
         model = genai.GenerativeModel('gemini-2.5-flash-lite')
 
         if mode == "Narrator":
-            prompt = "You are a creative storyteller for children's picture books. Look at this image and write a short, engaging narrative paragraph describing the scene. The story should be in Chinese."
+            prompt = "You are a narrator for a children's picture book. Your task is to describe the scene in the image faithfully. Do not add any plot points or characters that are not explicitly shown in the image. Describe what you see in a simple and clear language, suitable for a children's book. The output should be in Chinese."
             response = model.generate_content([prompt, img], stream=False)
             response.resolve()
             return {"success": True, "text": response.text}
