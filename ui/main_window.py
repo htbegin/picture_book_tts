@@ -1,0 +1,254 @@
+
+import sys
+import os
+import json
+from PyQt6.QtWidgets import (
+    QApplication, QMainWindow, QWidget, QHBoxLayout, QListWidget,
+    QListWidgetItem, QLabel, QFileDialog, QSplitter, QFrame,
+    QVBoxLayout, QToolBar, QTextEdit, QComboBox, QPushButton,
+    QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
+    QMessageBox, QStackedWidget, QScrollArea
+)
+from PyQt6.QtGui import QIcon, QPixmap, QAction, QKeySequence
+from PyQt6.QtCore import Qt, QSize
+
+# Import the new logic layer
+from core.logic import AppLogic
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Picture Book TTS Generator")
+        self.setGeometry(100, 100, 1400, 800)
+        self.current_project_file = None
+        self.logic = AppLogic() # Create an instance of the app logic
+        self.init_ui()
+
+    def init_ui(self):
+        self.create_actions()
+        self.create_menus()
+        self.create_toolbar()
+
+        main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        
+        # Left Panel: Page List
+        self.page_list_widget = QListWidget()
+        self.page_list_widget.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        self.page_list_widget.setIconSize(QSize(120, 120))
+        self.page_list_widget.currentItemChanged.connect(self.on_page_selection_changed)
+        
+        # Center Panel: Image and Text Editors
+        center_panel = QWidget()
+        center_layout = QVBoxLayout()
+        
+        self.image_viewer = QLabel("Import images to start")
+        self.image_viewer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_viewer.setFrameShape(QFrame.Shape.StyledPanel)
+
+        self.text_area_stack = QStackedWidget()
+        self.narrator_text_edit = QTextEdit("Generated narrator text will appear here.")
+        self.dialogue_view_scroll = QScrollArea()
+        self.dialogue_view_scroll.setWidgetResizable(True)
+        self.dialogue_view_widget = QWidget()
+        self.dialogue_view_layout = QVBoxLayout(self.dialogue_view_widget)
+        self.dialogue_view_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.dialogue_view_scroll.setWidget(self.dialogue_view_widget)
+        self.text_area_stack.addWidget(self.narrator_text_edit)
+        self.text_area_stack.addWidget(self.dialogue_view_scroll)
+
+        center_splitter = QSplitter(Qt.Orientation.Vertical)
+        center_splitter.addWidget(self.image_viewer)
+        center_splitter.addWidget(self.text_area_stack)
+        center_splitter.setSizes([500, 300])
+
+        center_layout.addWidget(center_splitter)
+        center_panel.setLayout(center_layout)
+
+        # Right Panel: Config Panel
+        config_panel = QFrame()
+        config_panel.setFrameShape(QFrame.Shape.StyledPanel)
+        config_layout = QVBoxLayout()
+        
+        mode_label = QLabel("Mode:")
+        self.mode_switch = QComboBox()
+        self.mode_switch.addItems(["Narrator", "Dialogue"])
+        self.mode_switch.currentIndexChanged.connect(self.on_mode_changed)
+        
+        self.generate_text_button = QPushButton("Generate Text for Page")
+        self.generate_text_button.clicked.connect(self.generate_text)
+        self.generate_audio_button = QPushButton("Generate Audio for Page")
+        self.generate_audio_button.clicked.connect(self.generate_audio)
+
+        char_voice_label = QLabel("Characters & Voices:")
+        self.character_voice_table = QTableWidget()
+        self.character_voice_table.setColumnCount(2)
+        self.character_voice_table.setHorizontalHeaderLabels(["Character", "Voice"])
+        self.character_voice_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+
+        config_layout.addWidget(mode_label)
+        config_layout.addWidget(self.mode_switch)
+        config_layout.addWidget(self.generate_text_button)
+        config_layout.addWidget(self.generate_audio_button)
+        config_layout.addSpacing(20)
+        config_layout.addWidget(char_voice_label)
+        config_layout.addWidget(self.character_voice_table)
+        config_panel.setLayout(config_layout)
+
+        main_splitter.addWidget(self.page_list_widget)
+        main_splitter.addWidget(center_panel)
+        main_splitter.addWidget(config_panel)
+        main_splitter.setSizes([250, 850, 300])
+
+        self.setCentralWidget(main_splitter)
+
+    def create_actions(self):
+        self.import_action = QAction(QIcon.fromTheme("document-open"), "&Import Images...", self)
+        self.import_action.triggered.connect(self.import_images)
+        self.save_project_action = QAction(QIcon.fromTheme("document-save"), "&Save Project", self)
+        self.save_project_action.triggered.connect(self.save_project)
+        self.load_project_action = QAction(QIcon.fromTheme("document-open"), "&Load Project...", self)
+        self.load_project_action.triggered.connect(self.load_project)
+        self.export_audio_action = QAction(QIcon.fromTheme("media-export"), "&Export Audio...", self)
+        self.export_audio_action.triggered.connect(self.export_audio)
+        self.exit_action = QAction(QIcon.fromTheme("application-exit"), "&Exit", self)
+        self.exit_action.triggered.connect(self.close)
+
+    def create_menus(self):
+        menu_bar = self.menuBar()
+        file_menu = menu_bar.addMenu("&File")
+        file_menu.addAction(self.import_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.load_project_action)
+        file_menu.addAction(self.save_project_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.export_audio_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.exit_action)
+
+    def create_toolbar(self):
+        toolbar = QToolBar("Main Toolbar")
+        self.addToolBar(toolbar)
+        toolbar.addAction(self.load_project_action)
+        toolbar.addAction(self.save_project_action)
+        self.play_audio_button = QPushButton("▶ Play Page Audio")
+        self.play_audio_button.clicked.connect(self.play_audio)
+        toolbar.addSeparator()
+        toolbar.addWidget(self.play_audio_button)
+
+    def on_mode_changed(self, index):
+        self.text_area_stack.setCurrentIndex(index)
+
+    def import_images(self):
+        files, _ = QFileDialog.getOpenFileNames(self, "Select Images", "", "Image Files (*.png *.jpg *.jpeg)")
+        if files:
+            for file_path in sorted(files):
+                item = QListWidgetItem()
+                item.setText(os.path.basename(file_path))
+                item.setData(Qt.ItemDataRole.UserRole, file_path)
+                item.setIcon(QIcon(file_path))
+                self.page_list_widget.addItem(item)
+            if self.page_list_widget.count() > 0 and self.page_list_widget.currentRow() == -1:
+                self.page_list_widget.setCurrentRow(0)
+
+    def on_page_selection_changed(self, current, prev):
+        if current:
+            file_path = current.data(Qt.ItemDataRole.UserRole)
+            pixmap = QPixmap(file_path)
+            scaled_pixmap = pixmap.scaled(self.image_viewer.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.image_viewer.setPixmap(scaled_pixmap)
+
+    def resizeEvent(self, event):
+        self.on_page_selection_changed(self.page_list_widget.currentItem(), None)
+        super().resizeEvent(event)
+
+    def set_ui_enabled(self, enabled):
+        self.generate_text_button.setEnabled(enabled)
+        self.generate_audio_button.setEnabled(enabled)
+        self.page_list_widget.setEnabled(enabled)
+        self.menuBar().setEnabled(enabled)
+        QApplication.processEvents() # Force UI update
+
+    def generate_text(self):
+        current_item = self.page_list_widget.currentItem()
+        if not current_item:
+            QMessageBox.warning(self, "Warning", "Please import and select an image first.")
+            return
+
+        self.set_ui_enabled(False)
+        self.statusBar().showMessage("Generating text from image... Please wait.")
+
+        image_path = current_item.data(Qt.ItemDataRole.UserRole)
+        mode = self.mode_switch.currentText()
+        response = self.logic.generate_text_for_page(image_path, mode)
+
+        self.statusBar().showMessage("Text generation complete.", 5000)
+        self.set_ui_enabled(True)
+
+        if response and response["success"]:
+            if mode == "Narrator":
+                self.narrator_text_edit.setText(response["text"])
+                self.update_character_table([])
+            else: # Dialogue
+                self.update_dialogue_view(response["dialogue"])
+                self.update_character_table(response["characters"])
+        else:
+            QMessageBox.critical(self, "Error", f"Failed to generate text: {response.get('error', 'Unknown error')}")
+
+    def update_dialogue_view(self, dialogue_data):
+        for i in reversed(range(self.dialogue_view_layout.count())):
+            self.dialogue_view_layout.itemAt(i).widget().setParent(None)
+        
+        all_chars = [d['character'] for d in dialogue_data]
+        unique_chars = list(dict.fromkeys(all_chars))
+
+        for item in dialogue_data:
+            line_widget = QWidget()
+            line_layout = QHBoxLayout(line_widget)
+            char_combo = QComboBox()
+            char_combo.addItems(unique_chars)
+            char_combo.setCurrentText(item["character"])
+            line_edit = QTextEdit(item["line"])
+            line_edit.setFixedHeight(40)
+            play_button = QPushButton("▶")
+            play_button.setFixedSize(30, 30)
+            line_layout.addWidget(play_button)
+            line_layout.addWidget(char_combo)
+            line_layout.addWidget(line_edit)
+            self.dialogue_view_layout.addWidget(line_widget)
+
+    def update_character_table(self, characters):
+        self.character_voice_table.setRowCount(0)
+        voices = ["标准男声", "标准女声", "活泼童声", "温柔女声", "磁性男声"]
+        if "讲述者" not in characters:
+            characters.insert(0, "讲述者")
+        
+        self.character_voice_table.setRowCount(len(characters))
+        for i, char_name in enumerate(characters):
+            self.character_voice_table.setItem(i, 0, QTableWidgetItem(char_name))
+            voice_combo = QComboBox()
+            voice_combo.addItems(voices)
+            self.character_voice_table.setCellWidget(i, 1, voice_combo)
+
+    def generate_audio(self):
+        self.set_ui_enabled(False)
+        self.statusBar().showMessage("Generating audio... Please wait.")
+        # This is a placeholder for the real implementation
+        # It would iterate through text and call self.logic.generate_audio_for_line
+        response = self.logic.generate_audio_for_line("Hello world", "活泼童声", "temp_audio/dummy.wav")
+        self.set_ui_enabled(True)
+        if response["success"]:
+            self.statusBar().showMessage("Audio generation complete.", 5000)
+        else:
+            self.statusBar().showMessage("Audio generation failed.", 5000)
+
+    def play_audio(self):
+        QMessageBox.information(self, "Playback", "(Not Implemented) This will play the generated audio for the current page.")
+
+    def save_project(self):
+        QMessageBox.information(self, "Save Project", "(Not Implemented) This will save the project state to a JSON file.")
+
+    def load_project(self):
+        QMessageBox.information(self, "Load Project", "(Not Implemented) This will load project state from a JSON file.")
+
+    def export_audio(self):
+        QMessageBox.information(self, "Export Audio", "(Not Implemented) This will export the final audio.")
