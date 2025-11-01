@@ -1,2 +1,6 @@
 google-generativeai
 python-dotenv
+transformers
+torch
+qwen-vl-utils
+accelerate

@@ -15,11 +15,14 @@ class AppLogic:
         if not self.api_key:
             print("WARNING: GEMINI_API_KEY environment variable not set. API calls will fail.")
 
-    def generate_text_for_page(self, image_path, mode):
+    def generate_text_for_page(self, image_path, mode, model_name):
         """Calls the service to generate text and returns the structured data."""
-        if not self.api_key:
-            return {"success": False, "error": "API key is not configured."}
-        response = services.get_text_from_image(self.api_key, image_path, mode)
+        if model_name == "Gemini" and not self.api_key:
+            return {"success": False, "error": "GEMINI_API_KEY is not configured."}
+        
+        # The API key for Qwen is handled within the service layer
+
+        response = services.get_text_from_image(self.api_key, image_path, mode, model_name)
         return response
 
     def generate_audio_for_line(self, text, voice_id, output_path):

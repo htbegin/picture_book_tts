@@ -85,6 +85,12 @@ class MainWindow(QMainWindow):
         self.character_voice_table.setHorizontalHeaderLabels(["Character", "Voice"])
         self.character_voice_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
+        model_label = QLabel("LLM Model:")
+        self.model_switch = QComboBox()
+        self.model_switch.addItems(["Gemini", "Qwen3-VL"])
+
+        config_layout.addWidget(model_label)
+        config_layout.addWidget(self.model_switch)
         config_layout.addWidget(mode_label)
         config_layout.addWidget(self.mode_switch)
         config_layout.addWidget(self.generate_text_button)
@@ -179,7 +185,8 @@ class MainWindow(QMainWindow):
 
         image_path = current_item.data(Qt.ItemDataRole.UserRole)
         mode = self.mode_switch.currentText()
-        response = self.logic.generate_text_for_page(image_path, mode)
+        model = self.model_switch.currentText()
+        response = self.logic.generate_text_for_page(image_path, mode, model)
 
         self.statusBar().showMessage("Text generation complete.", 5000)
         self.set_ui_enabled(True)
