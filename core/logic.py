@@ -3,6 +3,7 @@
 import os
 import json
 import shutil
+from pydub import AudioSegment
 from . import services
 
 class AppLogic:
@@ -66,6 +67,26 @@ class AppLogic:
             self.project_data = loaded_data
             return {"success": True, "data": loaded_data}
         except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def concatenate_audio_files(self, audio_file_paths: list, output_path: str):
+        """
+        Concatenates a list of audio files into a single MP3 file.
+        """
+        try:
+            combined_audio = AudioSegment.empty()
+            for audio_path in audio_file_paths:
+                if os.path.exists(audio_path):
+                    # Assume all audio files are mp3 for now
+                    segment = AudioSegment.from_mp3(audio_path)
+                    combined_audio += segment
+                else:
+                    print(f"Warning: Audio file not found: {audio_path}")
+            
+            combined_audio.export(output_path, format="mp3")
+            return {"success": True, "path": output_path}
+        except Exception as e:
+            print(f"[Audio Concatenation Error] {e}")
             return {"success": False, "error": str(e)}
 
     def generate_text_for_page(self, image_path, mode, model_name):

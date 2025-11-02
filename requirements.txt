@@ -6,3 +6,4 @@ qwen-vl-utils
 accelerate
 requests
 edge-tts
+pydub

@@ -469,4 +469,32 @@ class MainWindow(QMainWindow):
         # This part needs more detailed implementation based on how character_voices are stored and displayed
 
     def export_audio(self):
-        QMessageBox.information(self, "Export Audio", "(Not Implemented) This will export the final audio.")
+        if not self.logic.project_data["pages"]:
+            QMessageBox.warning(self, "Warning", "No pages in project to export audio.")
+            return
+
+        # Gather all audio paths from the project data
+        all_audio_paths = []
+        for page_data in self.logic.project_data["pages"]:
+            if page_data["mode"] == "Narrator" and page_data.get("audio_path"):
+                all_audio_paths.append(page_data["audio_path"])
+            elif page_data["mode"] == "Dialogue":
+                for dialogue_line in page_data.get("dialogue", []):
+                    if dialogue_line.get("audio_path"):
+                        all_audio_paths.append(dialogue_line["audio_path"])
+        
+        if not all_audio_paths:
+            QMessageBox.warning(self, "Warning", "No audio files generated yet. Please generate audio for pages first.")
+            return
+
+        # Prompt user for save location for the final concatenated MP3
+        output_file_path, _ = QFileDialog.getSaveFileName(self, "Export Full Audio As", "", "MP3 Files (*.mp3)")
+        if output_file_path:
+            self.set_ui_enabled(False)
+            self.statusBar().showMessage("Concatenating audio files... Please wait.")
+            response = self.logic.concatenate_audio_files(all_audio_paths, output_file_path)
+            self.set_ui_enabled(True)
+            if response["success"]:
+                self.statusBar().showMessage(f"Full audio exported to {output_file_path}", 5000)
+            else:
+                QMessageBox.critical(self, "Error", f"Failed to export full audio: {response.get('error', 'Unknown error')}")
