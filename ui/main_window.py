@@ -47,6 +47,7 @@ class MainWindow(QMainWindow):
 
         self.text_area_stack = QStackedWidget()
         self.narrator_text_edit = QTextEdit("Generated narrator text will appear here.")
+        self.narrator_text_edit.textChanged.connect(self.auto_save_narrator_text)
         self.dialogue_view_scroll = QScrollArea()
         self.dialogue_view_scroll.setWidgetResizable(True)
         self.dialogue_view_widget = QWidget()
@@ -266,7 +267,7 @@ class MainWindow(QMainWindow):
         all_chars = [d['character'] for d in dialogue_data]
         unique_chars = list(dict.fromkeys(all_chars))
 
-        for item in dialogue_data:
+        for i, item in enumerate(dialogue_data):
             line_widget = QWidget()
             line_layout = QHBoxLayout(line_widget)
             char_combo = QComboBox()
@@ -274,12 +275,34 @@ class MainWindow(QMainWindow):
             char_combo.setCurrentText(item["character"])
             line_edit = QTextEdit(item["line"])
             line_edit.setFixedHeight(40)
+            line_edit.textChanged.connect(lambda index=i: self.auto_save_dialogue_text(index))
             play_button = QPushButton("▶")
             play_button.setFixedSize(30, 30)
             line_layout.addWidget(play_button)
             line_layout.addWidget(char_combo)
             line_layout.addWidget(line_edit)
             self.dialogue_view_layout.addWidget(line_widget)
+
+    def auto_save_narrator_text(self):
+        current_item = self.page_list_widget.currentItem()
+        if current_item:
+            page_id = current_item.data(Qt.ItemDataRole.UserRole)
+            current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+            if current_page_data:
+                current_page_data["text"] = self.narrator_text_edit.toPlainText()
+
+    def auto_save_dialogue_text(self, index):
+        current_item = self.page_list_widget.currentItem()
+        if current_item:
+            page_id = current_item.data(Qt.ItemDataRole.UserRole)
+            current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+            if current_page_data and current_page_data["mode"] == "Dialogue":
+                if index < len(current_page_data["dialogue"]):
+                    line_widget = self.dialogue_view_layout.itemAt(index).widget()
+                    if line_widget:
+                        line_edit = line_widget.findChild(QTextEdit)
+                        if line_edit:
+                            current_page_data["dialogue"][index]["line"] = line_edit.toPlainText()
 
     def update_character_table(self, characters):
         self.character_voice_table.setRowCount(0)
