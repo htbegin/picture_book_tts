@@ -182,7 +182,7 @@ def synthesize_speech_minimax(api_key_dict: dict, text: str, voice_id: str, outp
 
         payload = {
             "text": text,
-            "model": "speech-01",
+            "model": "speech-02-turbo",
             "voice_id": voice_id, # Use the provided voice_id directly
             "speed": 1.0,
             "volume": 1.0,
