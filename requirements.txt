@@ -4,3 +4,5 @@ transformers
 torch
 qwen-vl-utils
 accelerate
+requests
+edge-tts

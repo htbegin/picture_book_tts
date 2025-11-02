@@ -1,4 +1,3 @@
-
 import sys
 import os
 import json
@@ -14,6 +13,7 @@ from PyQt6.QtCore import Qt, QSize
 
 # Import the new logic layer
 from core.logic import AppLogic
+from ui.settings_dialog import SettingsDialog
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -69,6 +69,20 @@ class MainWindow(QMainWindow):
         config_panel.setFrameShape(QFrame.Shape.StyledPanel)
         config_layout = QVBoxLayout()
         
+        # LLM Model Selection
+        llm_model_label = QLabel("LLM Model:")
+        self.llm_model_switch = QComboBox()
+        self.llm_model_switch.addItems(["Gemini", "Qwen3-VL"])
+        config_layout.addWidget(llm_model_label)
+        config_layout.addWidget(self.llm_model_switch)
+
+        # TTS Model Selection
+        tts_model_label = QLabel("TTS Model:")
+        self.tts_model_switch = QComboBox()
+        self.tts_model_switch.addItems(["MiniMax", "Edge TTS"])
+        config_layout.addWidget(tts_model_label)
+        config_layout.addWidget(self.tts_model_switch)
+        
         mode_label = QLabel("Mode:")
         self.mode_switch = QComboBox()
         self.mode_switch.addItems(["Narrator", "Dialogue"])
@@ -85,12 +99,6 @@ class MainWindow(QMainWindow):
         self.character_voice_table.setHorizontalHeaderLabels(["Character", "Voice"])
         self.character_voice_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
 
-        model_label = QLabel("LLM Model:")
-        self.model_switch = QComboBox()
-        self.model_switch.addItems(["Gemini", "Qwen3-VL"])
-
-        config_layout.addWidget(model_label)
-        config_layout.addWidget(self.model_switch)
         config_layout.addWidget(mode_label)
         config_layout.addWidget(self.mode_switch)
         config_layout.addWidget(self.generate_text_button)
@@ -119,6 +127,9 @@ class MainWindow(QMainWindow):
         self.exit_action = QAction(QIcon.fromTheme("application-exit"), "&Exit", self)
         self.exit_action.triggered.connect(self.close)
 
+        self.settings_action = QAction(QIcon.fromTheme("preferences-system"), "&Settings...", self)
+        self.settings_action.triggered.connect(self.open_settings)
+
     def create_menus(self):
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu("&File")
@@ -130,6 +141,15 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.export_audio_action)
         file_menu.addSeparator()
         file_menu.addAction(self.exit_action)
+
+        edit_menu = menu_bar.addMenu("&Edit")
+        edit_menu.addAction(self.settings_action)
+
+    def open_settings(self):
+        dialog = SettingsDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            settings = dialog.get_settings()
+            self.logic.update_api_keys(settings)
 
     def create_toolbar(self):
         toolbar = QToolBar("Main Toolbar")
@@ -185,8 +205,8 @@ class MainWindow(QMainWindow):
 
         image_path = current_item.data(Qt.ItemDataRole.UserRole)
         mode = self.mode_switch.currentText()
-        model = self.model_switch.currentText()
-        response = self.logic.generate_text_for_page(image_path, mode, model)
+        llm_model = self.llm_model_switch.currentText()
+        response = self.logic.generate_text_for_page(image_path, mode, llm_model)
 
         self.statusBar().showMessage("Text generation complete.", 5000)
         self.set_ui_enabled(True)
@@ -241,12 +261,13 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Generating audio... Please wait.")
         # This is a placeholder for the real implementation
         # It would iterate through text and call self.logic.generate_audio_for_line
-        response = self.logic.generate_audio_for_line("Hello world", "活泼童声", "temp_audio/dummy.wav")
+        tts_model = self.tts_model_switch.currentText()
+        response = self.logic.generate_audio_for_line("Hello world", "活泼童声", "temp_audio/dummy.wav", tts_model)
         self.set_ui_enabled(True)
         if response["success"]:
             self.statusBar().showMessage("Audio generation complete.", 5000)
         else:
-            self.statusBar().showMessage("Audio generation failed.", 5000)
+            QMessageBox.critical(self, "Error", f"Failed to generate audio: {response.get('error', 'Unknown error')}")
 
     def play_audio(self):
         QMessageBox.information(self, "Playback", "(Not Implemented) This will play the generated audio for the current page.")
