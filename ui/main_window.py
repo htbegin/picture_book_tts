@@ -389,7 +389,52 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Audio generated and project auto-saved to {self.current_project_folder}", 5000)
 
     def play_audio(self):
-        QMessageBox.information(self, "Playback", "(Not Implemented) This will play the generated audio for the current page.")
+        current_item = self.page_list_widget.currentItem()
+        if not current_item:
+            QMessageBox.warning(self, "Warning", "Please select a page with generated audio first.")
+            return
+
+        page_id = current_item.data(Qt.ItemDataRole.UserRole)
+        current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+        if not current_page_data:
+            QMessageBox.critical(self, "Error", "Could not find page data.")
+            return
+
+        audio_path = None
+        if current_page_data["mode"] == "Narrator":
+            audio_path = current_page_data.get("audio_path")
+        else:
+            # For dialogue, concatenate all dialogue audio segments for playback
+            dialogue_audio_paths = [d["audio_path"] for d in current_page_data.get("dialogue", []) if d.get("audio_path")]
+            if dialogue_audio_paths:
+                # Create a temporary combined audio file for playback
+                temp_audio_dir = os.path.join(self.current_project_folder or "temp_audio", "playback_temp")
+                os.makedirs(temp_audio_dir, exist_ok=True)
+                temp_output_path = os.path.join(temp_audio_dir, f"{page_id}_combined_playback.mp3")
+                response = self.logic.concatenate_audio_files(dialogue_audio_paths, temp_output_path)
+                if response["success"]:
+                    audio_path = response["path"]
+                else:
+                    QMessageBox.critical(self, "Error", f"Failed to prepare audio for playback: {response.get('error', 'Unknown error')}")
+                    return
+
+        if audio_path and os.path.exists(audio_path):
+            try:
+                from pydub import AudioSegment
+                import simpleaudio as sa
+
+                audio = AudioSegment.from_file(audio_path)
+                play_obj = sa.play_buffer(
+                    audio.raw_data,
+                    num_channels=audio.channels,
+                    bytes_per_sample=audio.sample_width,
+                    sample_rate=audio.frame_rate
+                )
+                play_obj.wait_done() # Wait for playback to finish
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to play audio: {e}")
+        else:
+            QMessageBox.warning(self, "Warning", "No audio generated for this page yet.")
 
     def save_project(self):
         if not self.logic.project_data["pages"]:
