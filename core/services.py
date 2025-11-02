@@ -213,11 +213,17 @@ def synthesize_speech_minimax(api_key_dict: dict, text: str, voice_id: str, outp
         response = requests.post(url, headers=headers, data=json.dumps(payload))
         response.raise_for_status()
 
-        if response.headers.get('Content-Type') == 'audio/mpeg':
-            with open(output_path, "wb") as f:
-                f.write(response.content)
-            print(f"[MiniMax TTS] Audio saved to {output_path}")
-            return {"success": True, "path": output_path}
+        response_json = response.json()
+        if response_json.get("base_resp", {}).get("status_code") == 0:
+            audio_base64 = response_json.get("data", {}).get("audio")
+            if audio_base64:
+                audio_data = base64.b64decode(audio_base64)
+                with open(output_path, "wb") as f:
+                    f.write(audio_data)
+                print(f"[MiniMax TTS] Audio saved to {output_path}")
+                return {"success": True, "path": output_path}
+            else:
+                return {"success": False, "error": "MiniMax API response did not contain audio data."}
         else:
             print("[MiniMax TTS] Unexpected response content type:", response.headers.get('Content-Type'))
             print("[MiniMax TTS] Response text:", response.text)
