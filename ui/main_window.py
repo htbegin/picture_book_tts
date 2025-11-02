@@ -62,7 +62,12 @@ class MainWindow(QMainWindow):
         center_splitter.addWidget(self.text_area_stack)
         center_splitter.setSizes([500, 300])
 
+        # Add a rotate button
+        self.rotate_button = QPushButton("Rotate Image")
+        self.rotate_button.clicked.connect(self.rotate_image)
+
         center_layout.addWidget(center_splitter)
+        center_layout.addWidget(self.rotate_button)
         center_panel.setLayout(center_layout)
 
         # Right Panel: Config Panel
@@ -215,6 +220,13 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         self.on_page_selection_changed(self.page_list_widget.currentItem(), None)
         super().resizeEvent(event)
+
+    def rotate_image(self):
+        current_pixmap = self.image_viewer.pixmap()
+        if current_pixmap:
+            transform = QTransform().rotate(90)
+            rotated_pixmap = current_pixmap.transformed(transform, Qt.TransformationMode.SmoothTransformation)
+            self.image_viewer.setPixmap(rotated_pixmap)
 
     def set_ui_enabled(self, enabled):
         self.generate_text_button.setEnabled(enabled)
