@@ -20,7 +20,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Picture Book TTS Generator")
         self.setGeometry(100, 100, 1400, 800)
-        self.current_project_file = None
+        self.current_project_folder = None # Store the current project folder
         self.logic = AppLogic() # Create an instance of the app logic
         self.init_ui()
 
@@ -168,9 +168,21 @@ class MainWindow(QMainWindow):
         files, _ = QFileDialog.getOpenFileNames(self, "Select Images", "", "Image Files (*.png *.jpg *.jpeg)")
         if files:
             for file_path in sorted(files):
+                # Add to project_data
+                page_id = f"page_{len(self.logic.project_data["pages"]) + 1}"
+                self.logic.project_data["pages"].append({
+                    "id": page_id,
+                    "original_image_path": file_path, # Store original path for copying
+                    "image_path": "", # Will be updated on save
+                    "mode": "Narrator", # Default mode
+                    "text": "",
+                    "dialogue": [],
+                    "audio_path": "" # Will be updated on audio generation
+                })
+                # Add to UI list widget
                 item = QListWidgetItem()
                 item.setText(os.path.basename(file_path))
-                item.setData(Qt.ItemDataRole.UserRole, file_path)
+                item.setData(Qt.ItemDataRole.UserRole, page_id) # Store page_id in UserRole
                 item.setIcon(QIcon(file_path))
                 self.page_list_widget.addItem(item)
             if self.page_list_widget.count() > 0 and self.page_list_widget.currentRow() == -1:
@@ -178,10 +190,26 @@ class MainWindow(QMainWindow):
 
     def on_page_selection_changed(self, current, prev):
         if current:
-            file_path = current.data(Qt.ItemDataRole.UserRole)
-            pixmap = QPixmap(file_path)
-            scaled_pixmap = pixmap.scaled(self.image_viewer.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            self.image_viewer.setPixmap(scaled_pixmap)
+            page_id = current.data(Qt.ItemDataRole.UserRole)
+            current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+            if current_page_data:
+                file_path = current_page_data.get("original_image_path") # Use original_image_path for display
+                if file_path and os.path.exists(file_path):
+                    pixmap = QPixmap(file_path)
+                    scaled_pixmap = pixmap.scaled(self.image_viewer.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                    self.image_viewer.setPixmap(scaled_pixmap)
+                else:
+                    self.image_viewer.setText("Image not found.")
+                
+                # Update text areas based on mode
+                mode = current_page_data.get("mode", "Narrator")
+                self.mode_switch.setCurrentText(mode)
+                if mode == "Narrator":
+                    self.narrator_text_edit.setText(current_page_data.get("text", ""))
+                    self.text_area_stack.setCurrentWidget(self.narrator_text_edit)
+                else:
+                    self.update_dialogue_view(current_page_data.get("dialogue", []))
+                    self.text_area_stack.setCurrentWidget(self.dialogue_view_scroll)
 
     def resizeEvent(self, event):
         self.on_page_selection_changed(self.page_list_widget.currentItem(), None)
@@ -203,7 +231,14 @@ class MainWindow(QMainWindow):
         self.set_ui_enabled(False)
         self.statusBar().showMessage("Generating text from image... Please wait.")
 
-        image_path = current_item.data(Qt.ItemDataRole.UserRole)
+        page_id = current_item.data(Qt.ItemDataRole.UserRole)
+        current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+        if not current_page_data:
+            QMessageBox.critical(self, "Error", "Could not find page data.")
+            self.set_ui_enabled(True)
+            return
+
+        image_path = current_page_data["original_image_path"]
         mode = self.mode_switch.currentText()
         llm_model = self.llm_model_switch.currentText()
         response = self.logic.generate_text_for_page(image_path, mode, llm_model)
@@ -212,10 +247,13 @@ class MainWindow(QMainWindow):
         self.set_ui_enabled(True)
 
         if response and response["success"]:
+            current_page_data["mode"] = mode # Update mode in project data
             if mode == "Narrator":
+                current_page_data["text"] = response["text"]
                 self.narrator_text_edit.setText(response["text"])
                 self.update_character_table([])
             else: # Dialogue
+                current_page_data["dialogue"] = response["dialogue"]
                 self.update_dialogue_view(response["dialogue"])
                 self.update_character_table(response["characters"])
         else:
@@ -257,14 +295,47 @@ class MainWindow(QMainWindow):
             self.character_voice_table.setCellWidget(i, 1, voice_combo)
 
     def generate_audio(self):
+        current_item = self.page_list_widget.currentItem()
+        if not current_item:
+            QMessageBox.warning(self, "Warning", "Please import and select an image first.")
+            return
+
         self.set_ui_enabled(False)
         self.statusBar().showMessage("Generating audio... Please wait.")
-        # This is a placeholder for the real implementation
-        # It would iterate through text and call self.logic.generate_audio_for_line
+
+        page_id = current_item.data(Qt.ItemDataRole.UserRole)
+        current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+        if not current_page_data:
+            QMessageBox.critical(self, "Error", "Could not find page data.")
+            self.set_ui_enabled(True)
+            return
+
+        text_to_synthesize = ""
+        if current_page_data["mode"] == "Narrator":
+            text_to_synthesize = current_page_data["text"]
+        else:
+            # For dialogue, concatenate all lines for now. This will be refined later.
+            text_to_synthesize = " ".join([d["line"] for d in current_page_data["dialogue"]])
+
+        if not text_to_synthesize:
+            QMessageBox.warning(self, "Warning", "No text to generate audio for.")
+            self.set_ui_enabled(True)
+            return
+
+        # Determine output path for audio
+        audio_filename = f"{page_id}.mp3"
+        output_dir = os.path.join("temp_audio") # Temporary directory for now
+        os.makedirs(output_dir, exist_ok=True)
+        output_path = os.path.join(output_dir, audio_filename)
+
         tts_model = self.tts_model_switch.currentText()
-        response = self.logic.generate_audio_for_line("Hello world", "活泼童声", "temp_audio/dummy.wav", tts_model)
+        # Placeholder voice_id for now, will be dynamic later
+        voice_id = "标准女声"
+
+        response = self.logic.generate_audio_for_line(text_to_synthesize, voice_id, output_path, tts_model)
         self.set_ui_enabled(True)
         if response["success"]:
+            current_page_data["audio_path"] = output_path # Store generated audio path
             self.statusBar().showMessage("Audio generation complete.", 5000)
         else:
             QMessageBox.critical(self, "Error", f"Failed to generate audio: {response.get('error', 'Unknown error')}")
@@ -273,10 +344,81 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Playback", "(Not Implemented) This will play the generated audio for the current page.")
 
     def save_project(self):
-        QMessageBox.information(self, "Save Project", "(Not Implemented) This will save the project state to a JSON file.")
+        if not self.logic.project_data["pages"]:
+            QMessageBox.warning(self, "Warning", "No pages to save. Please import images first.")
+            return
+
+        # Prompt user for a directory to save the project
+        project_folder = QFileDialog.getExistingDirectory(self, "Save Project As", "")
+        if project_folder:
+            self.set_ui_enabled(False)
+            self.statusBar().showMessage("Saving project... Please wait.")
+            
+            # Update current project folder
+            self.current_project_folder = project_folder
+
+            # Save current text edits to project_data before saving
+            current_item = self.page_list_widget.currentItem()
+            if current_item:
+                page_id = current_item.data(Qt.ItemDataRole.UserRole)
+                current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+                if current_page_data:
+                    if current_page_data["mode"] == "Narrator":
+                        current_page_data["text"] = self.narrator_text_edit.toPlainText()
+                    else:
+                        # For dialogue, iterate through dialogue_view_layout to get current edits
+                        updated_dialogue = []
+                        for i in range(self.dialogue_view_layout.count()):
+                            line_widget = self.dialogue_view_layout.itemAt(i).widget()
+                            if line_widget:
+                                char_combo = line_widget.findChild(QComboBox)
+                                line_edit = line_widget.findChild(QTextEdit)
+                                if char_combo and line_edit:
+                                    updated_dialogue.append({
+                                        "character": char_combo.currentText(),
+                                        "line": line_edit.toPlainText()
+                                    })
+                        current_page_data["dialogue"] = updated_dialogue
+
+            response = self.logic.save_project(project_folder, self.logic.project_data)
+            self.set_ui_enabled(True)
+            if response["success"]:
+                self.statusBar().showMessage(f"Project saved to {project_folder}", 5000)
+            else:
+                QMessageBox.critical(self, "Error", f"Failed to save project: {response.get('error', 'Unknown error')}")
 
     def load_project(self):
-        QMessageBox.information(self, "Load Project", "(Not Implemented) This will load project state from a JSON file.")
+        project_json_path, _ = QFileDialog.getOpenFileName(self, "Load Project", "", "Project Files (project.json)")
+        if project_json_path:
+            self.set_ui_enabled(False)
+            self.statusBar().showMessage("Loading project... Please wait.")
+            response = self.logic.load_project(project_json_path)
+            self.set_ui_enabled(True)
+            if response["success"]:
+                self.current_project_folder = os.path.dirname(project_json_path)
+                self.logic.project_data = response["data"]
+                self.update_ui_from_project_data()
+                self.statusBar().showMessage(f"Project loaded from {project_json_path}", 5000)
+            else:
+                QMessageBox.critical(self, "Error", f"Failed to load project: {response.get('error', 'Unknown error')}")
+
+    def update_ui_from_project_data(self):
+        self.page_list_widget.clear()
+        for page_data in self.logic.project_data["pages"]:
+            item = QListWidgetItem()
+            item.setText(os.path.basename(page_data["original_image_path"]))
+            item.setData(Qt.ItemDataRole.UserRole, page_data["id"])
+            item.setIcon(QIcon(page_data["original_image_path"]))
+            self.page_list_widget.addItem(item)
+        if self.page_list_widget.count() > 0:
+            self.page_list_widget.setCurrentRow(0)
+        
+        # Update LLM and TTS model switches
+        self.llm_model_switch.setCurrentText(self.logic.project_data["settings"].get("llm_model", "Gemini"))
+        self.tts_model_switch.setCurrentText(self.logic.project_data["settings"].get("tts_model", "MiniMax"))
+
+        # Update character voices table (if any)
+        # This part needs more detailed implementation based on how character_voices are stored and displayed
 
     def export_audio(self):
         QMessageBox.information(self, "Export Audio", "(Not Implemented) This will export the final audio.")

@@ -2,14 +2,18 @@
 
 import os
 import json
+import shutil
 from . import services
 
 class AppLogic:
     def __init__(self):
         self.project_data = {
-            "version": "1.0",
-            "images": [],
-            "pages_data": {},
+            "version": "0.6",
+            "settings": {
+                "llm_model": "Gemini",
+                "tts_model": "MiniMax"
+            },
+            "pages": [], # List of page data, each containing image_path, mode, text/dialogue, audio_path
             "character_voices": {}
         }
         self.api_keys = self._load_api_keys_from_config()
@@ -23,6 +27,46 @@ class AppLogic:
 
     def update_api_keys(self, new_keys):
         self.api_keys.update(new_keys)
+
+    def save_project(self, project_folder: str, project_data: dict):
+        try:
+            # Create project folder structure
+            os.makedirs(os.path.join(project_folder, "images"), exist_ok=True)
+            os.makedirs(os.path.join(project_folder, "audio"), exist_ok=True)
+
+            # Copy images and update paths
+            for page in project_data["pages"]:
+                original_image_path = page["original_image_path"]
+                image_filename = os.path.basename(original_image_path)
+                new_image_path = os.path.join(project_folder, "images", image_filename)
+                shutil.copy(original_image_path, new_image_path)
+                page["image_path"] = os.path.join("images", image_filename) # Store relative path
+                # Clear original_image_path as it's no longer needed for saving
+                del page["original_image_path"]
+
+            # Save project.json
+            project_json_path = os.path.join(project_folder, "project.json")
+            with open(project_json_path, 'w') as f:
+                json.dump(project_data, f, indent=4)
+            return {"success": True}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def load_project(self, project_json_path: str):
+        try:
+            with open(project_json_path, 'r') as f:
+                loaded_data = json.load(f)
+            
+            # Reconstruct absolute image paths for UI
+            project_folder = os.path.dirname(project_json_path)
+            for page in loaded_data["pages"]:
+                relative_image_path = page["image_path"]
+                page["original_image_path"] = os.path.join(project_folder, relative_image_path)
+
+            self.project_data = loaded_data
+            return {"success": True, "data": loaded_data}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
 
     def generate_text_for_page(self, image_path, mode, model_name):
         """Calls the service to generate text and returns the structured data."""
