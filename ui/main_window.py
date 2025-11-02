@@ -310,35 +310,83 @@ class MainWindow(QMainWindow):
             self.set_ui_enabled(True)
             return
 
-        text_to_synthesize = ""
-        if current_page_data["mode"] == "Narrator":
-            text_to_synthesize = current_page_data["text"]
-        else:
-            # For dialogue, concatenate all lines for now. This will be refined later.
-            text_to_synthesize = " ".join([d["line"] for d in current_page_data["dialogue"]])
-
-        if not text_to_synthesize:
-            QMessageBox.warning(self, "Warning", "No text to generate audio for.")
-            self.set_ui_enabled(True)
-            return
-
-        # Determine output path for audio
-        audio_filename = f"{page_id}.mp3"
-        output_dir = os.path.join("temp_audio") # Temporary directory for now
-        os.makedirs(output_dir, exist_ok=True)
-        output_path = os.path.join(output_dir, audio_filename)
-
         tts_model = self.tts_model_switch.currentText()
-        # Placeholder voice_id for now, will be dynamic later
-        voice_id = "标准女声"
+        page_audio_segments = []
+        audio_output_dir = os.path.join(self.current_project_folder or "temp_audio", "audio")
+        os.makedirs(audio_output_dir, exist_ok=True)
 
-        response = self.logic.generate_audio_for_line(text_to_synthesize, voice_id, output_path, tts_model)
+        # Get character voice mappings from the table
+        character_voice_map = {}
+        for row in range(self.character_voice_table.rowCount()):
+            char_item = self.character_voice_table.item(row, 0)
+            voice_combo = self.character_voice_table.cellWidget(row, 1)
+            if char_item and voice_combo:
+                character_voice_map[char_item.text()] = voice_combo.currentText()
+
+        if current_page_data["mode"] == "Narrator":
+            text_to_synthesize = self.narrator_text_edit.toPlainText() # Get current text from UI
+            if not text_to_synthesize:
+                QMessageBox.warning(self, "Warning", "No narrator text to generate audio for.")
+                self.set_ui_enabled(True)
+                return
+            
+            voice_id = character_voice_map.get("讲述者", "标准女声") # Default to standard female voice
+            audio_filename = f"{page_id}_narrator.mp3"
+            output_path = os.path.join(audio_output_dir, audio_filename)
+
+            response = self.logic.generate_audio_for_line(text_to_synthesize, voice_id, output_path, tts_model)
+            if response["success"]:
+                page_audio_segments.append(output_path)
+                current_page_data["audio_path"] = output_path # Store generated audio path
+            else:
+                QMessageBox.critical(self, "Error", f"Failed to generate narrator audio: {response.get('error', 'Unknown error')}")
+                self.set_ui_enabled(True)
+                return
+        else: # Dialogue Mode
+            # Get current dialogue from UI
+            current_dialogue = []
+            for i in range(self.dialogue_view_layout.count()):
+                line_widget = self.dialogue_view_layout.itemAt(i).widget()
+                if line_widget:
+                    char_combo = line_widget.findChild(QComboBox)
+                    line_edit = line_widget.findChild(QTextEdit)
+                    if char_combo and line_edit:
+                        current_dialogue.append({"character": char_combo.currentText(), "line": line_edit.toPlainText()})
+
+            if not current_dialogue:
+                QMessageBox.warning(self, "Warning", "No dialogue to generate audio for.")
+                self.set_ui_enabled(True)
+                return
+
+            for i, dialogue_line in enumerate(current_dialogue):
+                character = dialogue_line["character"]
+                text_to_synthesize = dialogue_line["line"]
+                voice_id = character_voice_map.get(character, "标准女声") # Default to standard female voice
+                audio_filename = f"{page_id}_{character}_{i}.mp3"
+                output_path = os.path.join(audio_output_dir, audio_filename)
+
+                response = self.logic.generate_audio_for_line(text_to_synthesize, voice_id, output_path, tts_model)
+                if response["success"]:
+                    page_audio_segments.append(output_path)
+                    # Update dialogue entry with audio path
+                    current_page_data["dialogue"][i]["audio_path"] = output_path
+                else:
+                    QMessageBox.critical(self, "Error", f"Failed to generate audio for {character}: {response.get('error', 'Unknown error')}")
+                    self.set_ui_enabled(True)
+                    return
+
         self.set_ui_enabled(True)
-        if response["success"]:
-            current_page_data["audio_path"] = output_path # Store generated audio path
-            self.statusBar().showMessage("Audio generation complete.", 5000)
-        else:
-            QMessageBox.critical(self, "Error", f"Failed to generate audio: {response.get('error', 'Unknown error')}")
+        self.statusBar().showMessage("Audio generation complete.", 5000)
+
+        # Update project data with current settings
+        self.logic.project_data["settings"]["llm_model"] = self.llm_model_switch.currentText()
+        self.logic.project_data["settings"]["tts_model"] = self.tts_model_switch.currentText()
+        self.logic.project_data["character_voices"] = character_voice_map
+
+        # Auto-save after audio generation (P1 priority)
+        if self.current_project_folder:
+            self.logic.save_project(self.current_project_folder, self.logic.project_data)
+            self.statusBar().showMessage(f"Audio generated and project auto-saved to {self.current_project_folder}", 5000)
 
     def play_audio(self):
         QMessageBox.information(self, "Playback", "(Not Implemented) This will play the generated audio for the current page.")
