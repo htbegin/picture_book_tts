@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
     QMessageBox, QStackedWidget, QScrollArea
 )
-from PyQt6.QtGui import QIcon, QPixmap, QAction, QKeySequence
+from PyQt6.QtGui import QIcon, QPixmap, QAction, QKeySequence, QTransform
 from PyQt6.QtCore import Qt, QSize
 
 # Import the new logic layer
@@ -22,7 +22,9 @@ class MainWindow(QMainWindow):
         self.setGeometry(100, 100, 1400, 800)
         self.current_project_folder = None # Store the current project folder
         self.logic = AppLogic() # Create an instance of the app logic
+        self.available_voices = []
         self.init_ui()
+        self.update_voice_list() # Initial population of voice list
 
     def init_ui(self):
         self.create_actions()
@@ -86,6 +88,7 @@ class MainWindow(QMainWindow):
         tts_model_label = QLabel("TTS Model:")
         self.tts_model_switch = QComboBox()
         self.tts_model_switch.addItems(["MiniMax", "Edge TTS"])
+        self.tts_model_switch.currentIndexChanged.connect(self.update_voice_list)
         config_layout.addWidget(tts_model_label)
         config_layout.addWidget(self.tts_model_switch)
         
@@ -156,6 +159,7 @@ class MainWindow(QMainWindow):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             settings = dialog.get_settings()
             self.logic.update_api_keys(settings)
+            self.update_voice_list() # Update voices after settings change
 
     def create_toolbar(self):
         toolbar = QToolBar("Main Toolbar")
@@ -318,7 +322,6 @@ class MainWindow(QMainWindow):
 
     def update_character_table(self, characters):
         self.character_voice_table.setRowCount(0)
-        voices = ["标准男声", "标准女声", "活泼童声", "温柔女声", "磁性男声"]
         if "讲述者" not in characters:
             characters.insert(0, "讲述者")
         
@@ -326,8 +329,26 @@ class MainWindow(QMainWindow):
         for i, char_name in enumerate(characters):
             self.character_voice_table.setItem(i, 0, QTableWidgetItem(char_name))
             voice_combo = QComboBox()
-            voice_combo.addItems(voices)
+            voice_combo.addItems(self.available_voices)
             self.character_voice_table.setCellWidget(i, 1, voice_combo)
+
+    def update_voice_list(self):
+        tts_model = self.tts_model_switch.currentText()
+        response = self.logic.get_available_voices(tts_model)
+        if response["success"]:
+            self.available_voices = response["voices"]
+        else:
+            self.available_voices = []
+            QMessageBox.warning(self, "Warning", f"Could not retrieve voices for {tts_model}: {response.get('error', 'Unknown error')}")
+        # Refresh the character table to show the new voices
+        current_item = self.page_list_widget.currentItem()
+        if current_item:
+            page_id = current_item.data(Qt.ItemDataRole.UserRole)
+            current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+            if current_page_data and current_page_data["mode"] == "Dialogue":
+                self.update_character_table([d["character"] for d in current_page_data["dialogue"]])
+            else:
+                self.update_character_table([])
 
     def generate_audio(self):
         current_item = self.page_list_widget.currentItem()

@@ -129,6 +129,33 @@ def get_text_from_image_qwen(api_key: str, image_path: str, mode: str):
 
 # --- TTS Service ---
 
+def get_voices(tts_model_name: str, api_key: dict = None):
+    if tts_model_name == "MiniMax":
+        return get_voices_minimax(api_key)
+    elif tts_model_name == "Edge TTS":
+        return get_voices_edge_tts()
+    else:
+        return {"success": False, "error": f"Unknown TTS model: {tts_model_name}"}
+
+async def get_voices_edge_tts_async():
+    voices = await edge_tts.VoicesManager.create()
+    return voices.find(Gender="Female", Language="zh-CN") # Example filter
+
+def get_voices_edge_tts():
+    try:
+        voices = asyncio.run(get_voices_edge_tts_async())
+        voice_names = [v["Name"] for v in voices]
+        return {"success": True, "voices": voice_names}
+    except Exception as e:
+        print(f"[Edge TTS Error] {e}")
+        return {"success": False, "error": str(e)}
+
+def get_voices_minimax(api_key_dict: dict):
+    # This is a mock implementation as I don't have a real API key.
+    # In a real implementation, you would make an API call to MiniMax to get the voices.
+    mock_voices = ["male-001", "female-001", "child-001", "female-002", "male-002"]
+    return {"success": True, "voices": mock_voices}
+
 def synthesize_speech(tts_model_name: str, api_key: str, text: str, voice_id: str, output_path: str):
     if tts_model_name == "MiniMax":
         return synthesize_speech_minimax(api_key, text, voice_id, output_path)
@@ -152,21 +179,11 @@ def synthesize_speech_minimax(api_key_dict: dict, text: str, voice_id: str, outp
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
         }
-        # Map generic voice_id to MiniMax specific voice_id
-        minimax_voice_map = {
-            "标准男声": "male-001",
-            "标准女声": "female-001",
-            "活泼童声": "child-001",
-            "温柔女声": "female-002",
-            "磁性男声": "male-002",
-            # Add more mappings as needed
-        }
-        minimax_voice = minimax_voice_map.get(voice_id, "male-001") # Default to male-001
 
         payload = {
             "text": text,
             "model": "speech-01",
-            "voice_id": minimax_voice,
+            "voice_id": voice_id, # Use the provided voice_id directly
             "speed": 1.0,
             "volume": 1.0,
             "pitch": 0,
@@ -200,18 +217,7 @@ async def synthesize_speech_edge_tts_async(text: str, voice_id: str, output_path
     Calls the Edge TTS to generate audio (async version).
     """
     try:
-        # Map generic voice_id to Edge TTS specific voice names
-        edge_tts_voice_map = {
-            "标准男声": "zh-CN-YunyangNeural",
-            "标准女声": "zh-CN-XiaoxiaoNeural",
-            "活泼童声": "zh-CN-XiaomengNeural",
-            "温柔女声": "zh-CN-XiaoyiNeural",
-            "磁性男声": "zh-CN-YunjianNeural",
-            # Add more mappings as needed
-        }
-        edge_tts_voice = edge_tts_voice_map.get(voice_id, "zh-CN-XiaoxiaoNeural") # Default to a female voice
-
-        communicate = edge_tts.Communicate(text, edge_tts_voice)
+        communicate = edge_tts.Communicate(text, voice_id)
         await communicate.save(output_path)
         print(f"[Edge TTS] Audio saved to {output_path}")
         return {"success": True, "path": output_path}

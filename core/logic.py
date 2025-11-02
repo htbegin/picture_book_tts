@@ -89,6 +89,17 @@ class AppLogic:
             print(f"[Audio Concatenation Error] {e}")
             return {"success": False, "error": str(e)}
 
+    def get_available_voices(self, tts_model_name: str):
+        """Gets the available voices for a given TTS model."""
+        api_key = None
+        if tts_model_name == "MiniMax":
+            api_key = {
+                "api_key": self.api_keys.get('MINIMAX_API_KEY'),
+                "group_id": self.api_keys.get('MINIMAX_GROUP_ID')
+            }
+        
+        return services.get_voices(tts_model_name, api_key)
+
     def generate_text_for_page(self, image_path, mode, model_name):
         """Calls the service to generate text and returns the structured data."""
         api_key = None
