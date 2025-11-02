@@ -174,7 +174,7 @@ def synthesize_speech_minimax(api_key_dict: dict, text: str, voice_id: str, outp
         if not api_key or not group_id:
             return {"success": False, "error": "MiniMax API Key or Group ID not configured."}
 
-        url = f"https://api.minimax.io/v1/t2a_v2?GroupId={group_id}"
+        url = f"https://api.minimax.chat/v1/t2a_v2?GroupId={group_id}"
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json"
@@ -189,15 +189,25 @@ def synthesize_speech_minimax(api_key_dict: dict, text: str, voice_id: str, outp
         print("-----------------------------")
 
         payload = {
+            "model": "speech-02-turbo", # Using the model from previous step, example uses speech-2.6-turbo
             "text": text,
-            "model": "speech-02-turbo",
-            "voice_id": voice_id, # Use the provided voice_id directly
-            "speed": 1.0,
-            "volume": 1.0,
-            "pitch": 0,
-            "format": "mp3",
-            "sample_rate": 16000,
-            "bitrate": 128000
+            "timbre_weights": [
+                {
+                    "voice_id": voice_id,
+                    "weight": 100
+                }
+            ],
+            "voice_setting": {
+                "voice_id": "",
+                "speed": 1.0,
+                "pitch": 0,
+                "vol": 1.0
+            },
+            "audio_setting": {
+                "sample_rate": 16000,
+                "bitrate": 128000,
+                "format": "mp3"
+            }
         }
 
         response = requests.post(url, headers=headers, data=json.dumps(payload))
