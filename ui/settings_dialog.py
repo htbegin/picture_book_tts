@@ -55,13 +55,6 @@ class SettingsDialog(QDialog):
         minimax_group_layout.addWidget(self.minimax_group_id_input)
         main_layout.addLayout(minimax_group_layout)
 
-        # Edge TTS API Key (assuming it needs one, or a specific endpoint)
-        edge_tts_layout = QHBoxLayout()
-        edge_tts_layout.addWidget(QLabel("Edge TTS Endpoint/Key (if applicable):"))
-        self.edge_tts_input = QLineEdit(self.settings.get("EDGE_TTS_KEY", ""))
-        edge_tts_layout.addWidget(self.edge_tts_input)
-        main_layout.addLayout(edge_tts_layout)
-
         # Buttons
         button_layout = QHBoxLayout()
         save_button = QPushButton("Save")
@@ -80,7 +73,6 @@ class SettingsDialog(QDialog):
         self.settings["DASHSCOPE_API_KEY"] = self.dashscope_api_key_input.text()
         self.settings["MINIMAX_API_KEY"] = self.minimax_api_key_input.text()
         self.settings["MINIMAX_GROUP_ID"] = self.minimax_group_id_input.text()
-        self.settings["EDGE_TTS_KEY"] = self.edge_tts_input.text()
         self.save_settings()
         QMessageBox.information(self, "Settings Saved", "API settings have been saved.")
         super().accept()

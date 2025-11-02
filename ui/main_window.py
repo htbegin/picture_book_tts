@@ -9,11 +9,41 @@ from PyQt6.QtWidgets import (
     QMessageBox, QStackedWidget, QScrollArea
 )
 from PyQt6.QtGui import QIcon, QPixmap, QAction, QKeySequence, QTransform
-from PyQt6.QtCore import Qt, QSize
+from PyQt6.QtCore import Qt, QSize, QThread, pyqtSignal
 
 # Import the new logic layer
 from core.logic import AppLogic
 from ui.settings_dialog import SettingsDialog
+
+class AudioPlayerThread(QThread):
+    finished = pyqtSignal()
+
+    def __init__(self, audio_paths, parent=None):
+        super().__init__(parent)
+        self.audio_paths = audio_paths
+
+    def run(self):
+        try:
+            from pydub import AudioSegment
+            import simpleaudio as sa
+
+            for audio_path in self.audio_paths:
+                if os.path.exists(audio_path):
+                    audio = AudioSegment.from_file(audio_path)
+                    play_obj = sa.play_buffer(
+                        audio.raw_data,
+                        num_channels=audio.channels,
+                        bytes_per_sample=audio.sample_width,
+                        sample_rate=audio.frame_rate
+                    )
+                    play_obj.wait_done()
+        except Exception as e:
+            # This error occurs in a different thread, so we can't show a QMessageBox directly.
+            # For now, we'll just print it.
+            print(f"Error in audio playback thread: {e}")
+        finally:
+            self.finished.emit()
+
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -168,8 +198,52 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.save_project_action)
         self.play_audio_button = QPushButton("▶ Play Page Audio")
         self.play_audio_button.clicked.connect(self.play_audio)
+        self.stop_audio_button = QPushButton("■ Stop Audio")
+        self.stop_audio_button.clicked.connect(self.stop_audio)
+        self.stop_audio_button.setEnabled(False)
         toolbar.addSeparator()
         toolbar.addWidget(self.play_audio_button)
+        toolbar.addWidget(self.stop_audio_button)
+
+    def on_playback_finished(self):
+        self.play_audio_button.setEnabled(True)
+        self.stop_audio_button.setEnabled(False)
+        self.audio_thread = None
+
+    def play_audio(self):
+        current_item = self.page_list_widget.currentItem()
+        if not current_item:
+            QMessageBox.warning(self, "Warning", "Please select a page with generated audio first.")
+            return
+
+        page_id = current_item.data(Qt.ItemDataRole.UserRole)
+        current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
+        if not current_page_data:
+            QMessageBox.critical(self, "Error", "Could not find page data.")
+            return
+
+        audio_paths = []
+        if current_page_data["mode"] == "Narrator":
+            if current_page_data.get("audio_path"):
+                audio_paths.append(current_page_data["audio_path"])
+        else: # Dialogue Mode
+            audio_paths = [d["audio_path"] for d in current_page_data.get("dialogue", []) if d.get("audio_path")]
+
+        if not audio_paths:
+            QMessageBox.warning(self, "Warning", "No audio generated for this page yet.")
+            return
+
+        self.play_audio_button.setEnabled(False)
+        self.stop_audio_button.setEnabled(True)
+        self.audio_thread = AudioPlayerThread(audio_paths)
+        self.audio_thread.finished.connect(self.on_playback_finished)
+        self.audio_thread.start()
+
+    def stop_audio(self):
+        if hasattr(self, 'audio_thread') and self.audio_thread and self.audio_thread.isRunning():
+            self.audio_thread.terminate() # This is a hard stop, not graceful
+            self.audio_thread.wait()
+            self.on_playback_finished()
 
     def on_mode_changed(self, index):
         self.text_area_stack.setCurrentIndex(index)
@@ -217,9 +291,13 @@ class MainWindow(QMainWindow):
                 if mode == "Narrator":
                     self.narrator_text_edit.setText(current_page_data.get("text", ""))
                     self.text_area_stack.setCurrentWidget(self.narrator_text_edit)
+                    self.update_character_table([], self.logic.project_data.get("character_voices", {}))
                 else:
                     self.update_dialogue_view(current_page_data.get("dialogue", []))
                     self.text_area_stack.setCurrentWidget(self.dialogue_view_scroll)
+                    all_chars = [d['character'] for d in current_page_data.get("dialogue", [])]
+                    unique_chars = list(dict.fromkeys(all_chars))
+                    self.update_character_table(unique_chars, self.logic.project_data.get("character_voices", {}))
 
     def resizeEvent(self, event):
         self.on_page_selection_changed(self.page_list_widget.currentItem(), None)
@@ -237,7 +315,19 @@ class MainWindow(QMainWindow):
         self.generate_audio_button.setEnabled(enabled)
         self.page_list_widget.setEnabled(enabled)
         self.menuBar().setEnabled(enabled)
-        QApplication.processEvents() # Force UI update
+        self.set_ui_enabled(True)
+
+    def handle_error(self, response):
+        error_message = response.get('error', 'Unknown error')
+        if "API Key" in error_message or "API key" in error_message:
+            reply = QMessageBox.question(self, "API Key Error", 
+                                         f"{error_message}\n\nWould you like to open the settings to configure it?",
+                                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, 
+                                         QMessageBox.StandardButton.No)
+            if reply == QMessageBox.StandardButton.Yes:
+                self.open_settings()
+        else:
+            QMessageBox.critical(self, "Error", f"An error occurred: {error_message}")
 
     def generate_text(self):
         current_item = self.page_list_widget.currentItem()
@@ -268,13 +358,32 @@ class MainWindow(QMainWindow):
             if mode == "Narrator":
                 current_page_data["text"] = response["text"]
                 self.narrator_text_edit.setText(response["text"])
-                self.update_character_table([])
+                self.update_character_table([], self.logic.project_data.get("character_voices", {}))
             else: # Dialogue
                 current_page_data["dialogue"] = response["dialogue"]
                 self.update_dialogue_view(response["dialogue"])
-                self.update_character_table(response["characters"])
+                self.update_character_table(response["characters"], self.logic.project_data.get("character_voices", {}))
         else:
-            QMessageBox.critical(self, "Error", f"Failed to generate text: {response.get('error', 'Unknown error')}")
+            self.handle_error(response)
+
+    def play_single_audio_file(self, audio_path):
+        if audio_path and os.path.exists(audio_path):
+            try:
+                from pydub import AudioSegment
+                import simpleaudio as sa
+
+                audio = AudioSegment.from_file(audio_path)
+                play_obj = sa.play_buffer(
+                    audio.raw_data,
+                    num_channels=audio.channels,
+                    bytes_per_sample=audio.sample_width,
+                    sample_rate=audio.frame_rate
+                )
+                # We don't call wait_done() here to allow the UI to remain responsive
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to play audio: {e}")
+        else:
+            QMessageBox.warning(self, "Warning", "No audio generated for this line yet.")
 
     def update_dialogue_view(self, dialogue_data):
         for i in reversed(range(self.dialogue_view_layout.count())):
@@ -290,10 +399,14 @@ class MainWindow(QMainWindow):
             char_combo.addItems(unique_chars)
             char_combo.setCurrentText(item["character"])
             line_edit = QTextEdit(item["line"])
-            line_edit.setFixedHeight(40)
             line_edit.textChanged.connect(lambda index=i: self.auto_save_dialogue_text(index))
             play_button = QPushButton("▶")
             play_button.setFixedSize(30, 30)
+
+            # Get the audio path for this specific line
+            audio_path = item.get("audio_path")
+            play_button.clicked.connect(lambda checked=False, path=audio_path: self.play_single_audio_file(path))
+
             line_layout.addWidget(play_button)
             line_layout.addWidget(char_combo)
             line_layout.addWidget(line_edit)
@@ -320,7 +433,9 @@ class MainWindow(QMainWindow):
                         if line_edit:
                             current_page_data["dialogue"][index]["line"] = line_edit.toPlainText()
 
-    def update_character_table(self, characters):
+    def update_character_table(self, characters, voice_map=None):
+        if voice_map is None:
+            voice_map = {}
         self.character_voice_table.setRowCount(0)
         if "讲述者" not in characters:
             characters.insert(0, "讲述者")
@@ -330,6 +445,9 @@ class MainWindow(QMainWindow):
             self.character_voice_table.setItem(i, 0, QTableWidgetItem(char_name))
             voice_combo = QComboBox()
             voice_combo.addItems(self.available_voices)
+            # Set the saved voice if it exists in the map
+            if char_name in voice_map:
+                voice_combo.setCurrentText(voice_map[char_name])
             self.character_voice_table.setCellWidget(i, 1, voice_combo)
 
     def update_voice_list(self):
@@ -395,7 +513,7 @@ class MainWindow(QMainWindow):
                 page_audio_segments.append(output_path)
                 current_page_data["audio_path"] = output_path # Store generated audio path
             else:
-                QMessageBox.critical(self, "Error", f"Failed to generate narrator audio: {response.get('error', 'Unknown error')}")
+                self.handle_error(response)
                 self.set_ui_enabled(True)
                 return
         else: # Dialogue Mode
@@ -425,9 +543,10 @@ class MainWindow(QMainWindow):
                 if response["success"]:
                     page_audio_segments.append(output_path)
                     # Update dialogue entry with audio path
-                    current_page_data["dialogue"][i]["audio_path"] = output_path
+                    if i < len(current_page_data["dialogue"]):
+                        current_page_data["dialogue"][i]["audio_path"] = output_path
                 else:
-                    QMessageBox.critical(self, "Error", f"Failed to generate audio for {character}: {response.get('error', 'Unknown error')}")
+                    self.handle_error(response)
                     self.set_ui_enabled(True)
                     return
 
@@ -444,53 +563,7 @@ class MainWindow(QMainWindow):
             self.logic.save_project(self.current_project_folder, self.logic.project_data)
             self.statusBar().showMessage(f"Audio generated and project auto-saved to {self.current_project_folder}", 5000)
 
-    def play_audio(self):
-        current_item = self.page_list_widget.currentItem()
-        if not current_item:
-            QMessageBox.warning(self, "Warning", "Please select a page with generated audio first.")
-            return
 
-        page_id = current_item.data(Qt.ItemDataRole.UserRole)
-        current_page_data = next((p for p in self.logic.project_data["pages"] if p["id"] == page_id), None)
-        if not current_page_data:
-            QMessageBox.critical(self, "Error", "Could not find page data.")
-            return
-
-        audio_path = None
-        if current_page_data["mode"] == "Narrator":
-            audio_path = current_page_data.get("audio_path")
-        else:
-            # For dialogue, concatenate all dialogue audio segments for playback
-            dialogue_audio_paths = [d["audio_path"] for d in current_page_data.get("dialogue", []) if d.get("audio_path")]
-            if dialogue_audio_paths:
-                # Create a temporary combined audio file for playback
-                temp_audio_dir = os.path.join(self.current_project_folder or "temp_audio", "playback_temp")
-                os.makedirs(temp_audio_dir, exist_ok=True)
-                temp_output_path = os.path.join(temp_audio_dir, f"{page_id}_combined_playback.mp3")
-                response = self.logic.concatenate_audio_files(dialogue_audio_paths, temp_output_path)
-                if response["success"]:
-                    audio_path = response["path"]
-                else:
-                    QMessageBox.critical(self, "Error", f"Failed to prepare audio for playback: {response.get('error', 'Unknown error')}")
-                    return
-
-        if audio_path and os.path.exists(audio_path):
-            try:
-                from pydub import AudioSegment
-                import simpleaudio as sa
-
-                audio = AudioSegment.from_file(audio_path)
-                play_obj = sa.play_buffer(
-                    audio.raw_data,
-                    num_channels=audio.channels,
-                    bytes_per_sample=audio.sample_width,
-                    sample_rate=audio.frame_rate
-                )
-                play_obj.wait_done() # Wait for playback to finish
-            except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to play audio: {e}")
-        else:
-            QMessageBox.warning(self, "Warning", "No audio generated for this page yet.")
 
     def save_project(self):
         if not self.logic.project_data["pages"]:
@@ -566,8 +639,15 @@ class MainWindow(QMainWindow):
         self.llm_model_switch.setCurrentText(self.logic.project_data["settings"].get("llm_model", "Gemini"))
         self.tts_model_switch.setCurrentText(self.logic.project_data["settings"].get("tts_model", "MiniMax"))
 
-        # Update character voices table (if any)
-        # This part needs more detailed implementation based on how character_voices are stored and displayed
+        # Update character voices table
+        characters = []
+        if self.logic.project_data.get("pages"):
+            # Use characters from the first page for initial display
+            first_page = self.logic.project_data["pages"][0]
+            if first_page.get("mode") == "Dialogue":
+                characters = [d["character"] for d in first_page.get("dialogue", [])]
+        voice_map = self.logic.project_data.get("character_voices", {})
+        self.update_character_table(characters, voice_map)
 
     def export_audio(self):
         if not self.logic.project_data["pages"]:
