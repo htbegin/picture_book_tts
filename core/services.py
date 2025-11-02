@@ -168,26 +168,26 @@ def synthesize_speech_minimax(api_key_dict: dict, text: str, voice_id: str, outp
     """
     Calls the MiniMax TTS API to generate audio.
     """
-            try:
-                api_key = api_key_dict.get("api_key")
-                group_id = api_key_dict.get("group_id")
-                if not api_key or not group_id:
-                    return {"success": False, "error": "MiniMax API Key or Group ID not configured."}
-    
-                url = f"https://api.minimax.io/v1/t2a_v2?GroupId={group_id}"
-                headers = {
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json"
-                }
-    
-                # Debugging prints
-                print("--- MiniMax TTS Debug Info ---")
-                print(f"Request URL: {url}")
-                print(f"API Key Length: {len(api_key)}")
-                print(f"API Key (first 4): {api_key[:4]}")
-                print(f"API Key (last 4): {api_key[-4:]}")
-                print("-----------------------------")
-    
+    try:
+        api_key = api_key_dict.get("api_key")
+        group_id = api_key_dict.get("group_id")
+        if not api_key or not group_id:
+            return {"success": False, "error": "MiniMax API Key or Group ID not configured."}
+
+        url = f"https://api.minimax.io/v1/t2a_v2?GroupId={group_id}"
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        }
+
+        # Debugging prints
+        print("--- MiniMax TTS Debug Info ---")
+        print(f"Request URL: {url}")
+        print(f"API Key Length: {len(api_key)}")
+        print(f"API Key (first 4): {api_key[:4]}")
+        print(f"API Key (last 4): {api_key[-4:]}")
+        print("-----------------------------")
+
         payload = {
             "text": text,
             "model": "speech-02-turbo",
